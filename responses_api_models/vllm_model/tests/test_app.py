@@ -3111,7 +3111,19 @@ class TestApp:
 
     @mark.parametrize("stream", [False, True])
     @mark.parametrize("visible", [None, "Literal documentation with <think>example</think>."])
-    def test_chat_reasoning_content_round_trips_across_tool_turns(self, monkeypatch, stream, visible):
+    @mark.parametrize(
+        "first_reasoning",
+        [
+            {"reasoning_content": "Thought 1", "reasoning": "Thought 1"},
+            {},
+            {"reasoning_content": None},
+            {"reasoning_content": ""},
+            {"reasoning": None},
+            {"reasoning": ""},
+        ],
+        ids=["nonempty-aliases", "absent", "null-content", "empty-content", "null-reasoning", "empty-reasoning"],
+    )
+    def test_chat_reasoning_content_round_trips_across_tool_turns(self, monkeypatch, stream, visible, first_reasoning):
         server = self._setup_server(monkeypatch)
         server.config.uses_reasoning_parser = server._converter.uses_reasoning_parser = True
         headers = {CHAT_REASONING_FORMAT_HEADER: CHAT_REASONING_FORMAT_STRUCTURED}
@@ -3121,7 +3133,8 @@ class TestApp:
             message = {"role": "assistant", "content": visible if tool_call else "Finished", field: f"Thought {index}"}
             if tool_call:
                 # An upstream may supply both aliases. The harness should receive one copy.
-                message.update(tool_calls=[tool_call], reasoning="Thought 1")
+                message.pop(field)
+                message.update(first_reasoning, tool_calls=[tool_call])
             return {
                 "id": f"test-{index}",
                 "model": "test",
@@ -3162,15 +3175,20 @@ class TestApp:
             )
             assert first["role"] == "assistant"
             assert (first.get("content") or None) == visible
-            assert first["reasoning_content"] == "Thought 1"
+            expected_reasoning = first_reasoning.get("reasoning_content") or first_reasoning.get("reasoning")
+            assert first.get("reasoning_content") == (expected_reasoning or None)
             assert "reasoning" not in first
             assert first["tool_calls"] == [tool_call]
+            history = {
+                key: value
+                for key, value in first.items()
+                if key in {"role", "content", "reasoning_content", "tool_calls"}
+            }
+            if not expected_reasoning:
+                # Clients may echo absent reasoning as an explicit null or empty alias.
+                history.update(first_reasoning)
             messages += [
-                {
-                    key: value
-                    for key, value in first.items()
-                    if key in {"role", "content", "reasoning_content", "tool_calls"}
-                },
+                history,
                 {"role": "tool", "tool_call_id": "call1", "content": "ok"},
             ]
             second = read_reply(
@@ -3181,9 +3199,12 @@ class TestApp:
             assert "reasoning" not in second
 
         replayed = upstream.await_args_list[1].kwargs["messages"]
-        assert replayed[1]["reasoning_content"] == "Thought 1"
+        assert (replayed[1].get("reasoning_content") or None) == (expected_reasoning or None)
         assert (replayed[1].get("content") or None) == visible
-        assert "reasoning" not in replayed[1]
+        if expected_reasoning:
+            assert "reasoning" not in replayed[1]
+        else:
+            assert not replayed[1].get("reasoning")
         assert replayed[1]["tool_calls"] == [tool_call]
         assert replayed[2] == {"role": "tool", "tool_call_id": "call1", "content": "ok"}
         for call in upstream.await_args_list:

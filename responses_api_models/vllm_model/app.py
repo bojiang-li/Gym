@@ -1709,11 +1709,11 @@ class VLLMModel(SimpleResponsesAPIModel):
                     message_dict.pop("reasoning_content", None)
                     message_dict.pop("reasoning", None)
                     _set_reasoning(message_dict, reasoning, self.config.reasoning_field)
-                    if request.url.path.endswith("/chat/completions") and request.headers.getlist(
-                        CHAT_REASONING_FORMAT_HEADER
-                    ) == [CHAT_REASONING_FORMAT_STRUCTURED]:
-                        # Structured replies preserve visible content verbatim, including literal tags.
-                        continue
+                if request.url.path.endswith("/chat/completions") and request.headers.getlist(
+                    CHAT_REASONING_FORMAT_HEADER
+                ) == [CHAT_REASONING_FORMAT_STRUCTURED]:
+                    # Structured replies preserve visible content even when reasoning is empty or absent.
+                    continue
 
                 if "content" not in message_dict:
                     continue
